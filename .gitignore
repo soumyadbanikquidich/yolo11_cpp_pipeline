@@ -1,0 +1,12 @@
+build/
+*.engine
+*.wts
+*.pt
+*.onnx
+*.o
+*.so
+_*.jpg
+output_*.jpg
+test_frames/
+input.mp4
+input_frames/

@@ -1,0 +1,86 @@
+#pragma once
+
+#include <opencv2/opencv.hpp>
+#include "NvInfer.h"
+#include "types.h"
+
+// Preprocessing functions
+cv::Rect get_rect(cv::Mat& img, float bbox[4]);
+
+// Processing functions
+void batch_process(std::vector<std::vector<Detection>>& res_batch, const float* decode_ptr_host, int batch_size,
+                   int bbox_element, const std::vector<cv::Mat>& img_batch);
+
+void batch_process_obb(std::vector<std::vector<Detection>>& res_batch, const float* decode_ptr_host, int batch_size,
+                       int bbox_element, const std::vector<cv::Mat>& img_batch);
+
+void process_decode_ptr_host(std::vector<Detection>& res, const float* decode_ptr_host, int bbox_element, cv::Mat& img,
+                             int count);
+
+void process_decode_ptr_host_obb(std::vector<Detection>& res, const float* decode_ptr_host, int bbox_element,
+                                 cv::Mat& img, int count);
+
+// NMS functions
+void nms(std::vector<Detection>& res, float* output, float conf_thresh, float nms_thresh = 0.5);
+
+void batch_nms(std::vector<std::vector<Detection>>& batch_res, float* output, int batch_size, int output_size,
+               float conf_thresh, float nms_thresh = 0.5);
+
+void nms_obb(std::vector<Detection>& res, float* output, float conf_thresh, float nms_thresh = 0.5);
+
+void batch_nms_obb(std::vector<std::vector<Detection>>& batch_res, float* output, int batch_size, int output_size,
+                   float conf_thresh, float nms_thresh = 0.5);
+
+// =============================================================================
+// CUDA-related functions for Detection
+// =============================================================================
+void cuda_decode(float* predict, int num_bboxes, float confidence_threshold, float* parray, int max_objects,
+                 cudaStream_t stream);
+
+void cuda_nms(float* parray, float nms_threshold, int max_objects, cudaStream_t stream);
+
+void cuda_decode_obb(float* predict, int num_bboxes, float confidence_threshold, float* parray, int max_objects,
+                     cudaStream_t stream);
+
+void cuda_nms_obb(float* parray, float nms_threshold, int max_objects, cudaStream_t stream);
+
+// =============================================================================
+// CUDA-related functions for Segmentation GPU Postprocessing
+// =============================================================================
+
+// Decode for segmentation (copies bbox + mask coefficients to output buffer)
+void cuda_decode_seg(float* predict, int num_bboxes, float confidence_threshold, float* parray, 
+                     int max_objects, cudaStream_t stream);
+
+// After NMS, compact and gather mask coefficients for kept detections
+// compacted_masks_out: output packed mask coefficients (num_kept x 32)
+// mapping_device: device array with size max_objects; mapping_device[i] == compacted index for nms_output slot i, or -1 if not kept.
+void cuda_compact_and_gather_masks(float* nms_output, int* final_count_device, float* compacted_masks_out, 
+                                   int* mapping_device, int max_objects, cudaStream_t stream);
+
+// Process masks: combine prototypes with mask coefficients using bilinear interpolation
+// proto: prototype masks from model output (32 x proto_h x proto_w)
+// masks_in: compacted mask coefficients (num_dets x 32)
+// masks_out: output masks (num_dets x output_h x output_w)
+void cuda_process_mask(const float* proto, const float* masks_in, float* masks_out, int num_dets, 
+                       int proto_h, int proto_w, int output_h, int output_w, cudaStream_t stream);
+
+// Blur masks using separable box blur to smooth edges
+void cuda_blur_masks(float* masks_device, int num_dets, int mask_h, int mask_w, cudaStream_t stream);
+
+// Clip masks to their bounding boxes with soft padding (3% of box size)
+void cuda_clip_masks(float* masks, const float* nms_output, const int* mapping_device, int num_dets, 
+                     int h, int w, int max_objects, cudaStream_t stream);
+
+// =============================================================================
+// Drawing functions
+// =============================================================================
+void draw_bbox(std::vector<cv::Mat>& img_batch, std::vector<std::vector<Detection>>& res_batch);
+
+void draw_bbox_obb(std::vector<cv::Mat>& img_batch, std::vector<std::vector<Detection>>& res_batch);
+
+void draw_bbox_keypoints_line(std::vector<cv::Mat>& img_batch, std::vector<std::vector<Detection>>& res_batch);
+
+void draw_mask_bbox(cv::Mat& img, std::vector<Detection>& dets, std::vector<cv::Mat>& masks,
+                    std::unordered_map<int, std::string>& labels_map);
+
