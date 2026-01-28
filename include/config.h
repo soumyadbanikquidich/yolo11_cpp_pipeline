@@ -1,3 +1,4 @@
+#pragma once
 #define USE_FP16
 // #define USE_FP32
 // #define USE_INT8
@@ -32,4 +33,3 @@ constexpr static int kClsNumClass = 1000;
 // Classfication model's input shape
 constexpr static int kClsInputH = 224;
 constexpr static int kClsInputW = 224;
-

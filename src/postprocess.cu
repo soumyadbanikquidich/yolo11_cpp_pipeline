@@ -4,6 +4,7 @@
 // Following the same pattern as YOLOv8 GPU postprocessing
 //
 #include "postprocess.h"
+#include "config.h"
 #include "types.h"
 #include "cuda_utils.h"
 #include <chrono>
@@ -506,5 +507,91 @@ void cuda_clip_masks(float* masks, const float* nms_output, const int* mapping_d
     dim3 block(16, 16, 1);
     dim3 grid((w + block.x - 1) / block.x, (h + block.y - 1) / block.y, num_dets);
     clip_masks_kernel<<<grid, block, 0, stream>>>(masks, nms_output, mapping_device, num_dets, h, w, max_objects);
+}
+
+// =============================================================================
+// DRAW RESULTS KERNELS (Visualization)
+// =============================================================================
+
+__global__ void draw_results_on_image_kernel(
+    float* image_buffer,
+    const float* final_masks,
+    const float* nms_output,
+    const int* mask_mapping,
+    int num_dets,
+    int mask_mode,
+    float mask_thresh,
+    int w, int h, int max_objects) {
+
+    int x = blockIdx.x * blockDim.x + threadIdx.x;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (x >= w || y >= h) {
+        return;
+    }
+
+    bool pixel_is_covered = false;
+    for (int i = 0; i < max_objects; ++i) {
+        const float* pcurrent = nms_output + 1 + i * bbox_element;
+        // Check if this slot contains a valid detection that was kept by NMS
+        if ((int)pcurrent[6] == 1) { 
+            float left   = pcurrent[0];
+            float top    = pcurrent[1];
+            float right  = pcurrent[2];
+            float bottom = pcurrent[3];
+
+            // Adaptive padding based on box size
+            float box_w = right - left;
+            float box_h = bottom - top;
+            float padding = 0.03f * fmaxf(box_w, box_h);
+
+            float padded_left   = left - padding;
+            float padded_top    = top - padding;
+            float padded_right  = right + padding;
+            float padded_bottom = bottom + padding;
+
+            if (x >= padded_left && x < padded_right && y >= padded_top && y < padded_bottom) {
+                int compacted_mask_index = mask_mapping[i];
+                if (compacted_mask_index >= 0 && compacted_mask_index < num_dets) {
+                    float mask_val = final_masks[compacted_mask_index * (w * h) + y * w + x];
+                    if (mask_val > mask_thresh) {
+                        pixel_is_covered = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (mask_mode == 1) { // Mask-Out
+        if (!pixel_is_covered) {
+            int area = w * h;
+            image_buffer[y * w + x] = 0.0f;
+            image_buffer[area + y * w + x] = 0.0f;
+            image_buffer[2 * area + y * w + x] = 0.0f;
+        }
+    } else { // White Overlay
+        if (pixel_is_covered) {
+            int area = w * h;
+            float* r_ptr = image_buffer + y * w + x;
+            float* g_ptr = r_ptr + area;
+            float* b_ptr = g_ptr + area;
+            *r_ptr = *r_ptr * 0.5f + 1.0f * 0.5f;
+            *g_ptr = *g_ptr * 0.5f + 1.0f * 0.5f;
+            *b_ptr = *b_ptr * 0.5f + 1.0f * 0.5f;
+        }
+    }
+}
+
+void cuda_draw_results(float* image_buffer, const float* final_masks, const float* nms_output,
+                       const int* mask_mapping, int num_dets, int mask_mode, float mask_thresh, 
+                       int w, int h, int max_objects, cudaStream_t stream) {
+    if (num_dets <= 0 && mask_mode != 1) return;
+
+    dim3 block_dim(16, 16);
+    dim3 grid_dim((w + block_dim.x - 1) / block_dim.x, (h + block_dim.y - 1) / block_dim.y);
+    
+    draw_results_on_image_kernel<<<grid_dim, block_dim, 0, stream>>>(
+        image_buffer, final_masks, nms_output, mask_mapping, num_dets, mask_mode, mask_thresh, w, h, max_objects);
 }
 

@@ -72,6 +72,11 @@ void cuda_blur_masks(float* masks_device, int num_dets, int mask_h, int mask_w, 
 void cuda_clip_masks(float* masks, const float* nms_output, const int* mapping_device, int num_dets, 
                      int h, int w, int max_objects, cudaStream_t stream);
 
+// Draw results on image on GPU
+void cuda_draw_results(float* image_buffer, const float* final_masks, const float* nms_output,
+                       const int* mask_mapping, int num_dets, int mask_mode, float mask_thresh, 
+                       int w, int h, int max_objects, cudaStream_t stream);
+
 // =============================================================================
 // Drawing functions
 // =============================================================================

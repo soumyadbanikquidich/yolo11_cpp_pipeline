@@ -5,7 +5,7 @@
 # =============================================================================
 
 cd "$( cd "$( dirname "$0" )" && pwd )"
-# xhost +
+xhost +
 
 CONTAINER_NAME=yolo11_container
 
@@ -28,6 +28,6 @@ docker run -it --rm --gpus=all \
     --privileged \
     -e PYTHONIOENCODING=utf8 \
     -v /home/soumyadeep@quidich.local/Downloads/CAM1_frames:/yolo11/images \
-    -v /home/soumyadeep@quidich.local/soumyadeep/StiQy_sgementation/AI_Keyer4_Recording.MOV:/yolo11/input.mp4 \
+    -v /home/soumyadeep@quidich.local/soumyadeep/auto-labeler:/yolo11/video_data \
     -v /home/soumyadeep@quidich.local/soumyadeep/StiQy_sgementation/trt_model_outputs:/yolo11/outputs \
     stiqy_v2:latest /bin/bash
