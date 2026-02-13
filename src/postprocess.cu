@@ -595,3 +595,22 @@ void cuda_draw_results(float* image_buffer, const float* final_masks, const floa
         image_buffer, final_masks, nms_output, mask_mapping, num_dets, mask_mode, mask_thresh, w, h, max_objects);
 }
 
+// =============================================================================
+// TEMPORAL EMA BLENDING (Anti-Flicker)
+// =============================================================================
+
+__global__ void temporal_blend_kernel(float* current, float* previous, float alpha, int total_elements) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total_elements) return;
+    
+    float blended = alpha * current[idx] + (1.0f - alpha) * previous[idx];
+    current[idx] = blended;
+    previous[idx] = blended;
+}
+
+void cuda_temporal_blend(float* current, float* previous, float alpha, int total_elements, cudaStream_t stream) {
+    int threads = 256;
+    int blocks = (total_elements + threads - 1) / threads;
+    temporal_blend_kernel<<<blocks, threads, 0, stream>>>(current, previous, alpha, total_elements);
+}
+

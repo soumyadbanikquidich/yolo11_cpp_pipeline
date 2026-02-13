@@ -4,46 +4,6 @@
 #include "NvInfer.h"
 #include "types.h"
 
-// Preprocessing functions
-cv::Rect get_rect(cv::Mat& img, float bbox[4]);
-
-// Processing functions
-void batch_process(std::vector<std::vector<Detection>>& res_batch, const float* decode_ptr_host, int batch_size,
-                   int bbox_element, const std::vector<cv::Mat>& img_batch);
-
-void batch_process_obb(std::vector<std::vector<Detection>>& res_batch, const float* decode_ptr_host, int batch_size,
-                       int bbox_element, const std::vector<cv::Mat>& img_batch);
-
-void process_decode_ptr_host(std::vector<Detection>& res, const float* decode_ptr_host, int bbox_element, cv::Mat& img,
-                             int count);
-
-void process_decode_ptr_host_obb(std::vector<Detection>& res, const float* decode_ptr_host, int bbox_element,
-                                 cv::Mat& img, int count);
-
-// NMS functions
-void nms(std::vector<Detection>& res, float* output, float conf_thresh, float nms_thresh = 0.5);
-
-void batch_nms(std::vector<std::vector<Detection>>& batch_res, float* output, int batch_size, int output_size,
-               float conf_thresh, float nms_thresh = 0.5);
-
-void nms_obb(std::vector<Detection>& res, float* output, float conf_thresh, float nms_thresh = 0.5);
-
-void batch_nms_obb(std::vector<std::vector<Detection>>& batch_res, float* output, int batch_size, int output_size,
-                   float conf_thresh, float nms_thresh = 0.5);
-
-// =============================================================================
-// CUDA-related functions for Detection
-// =============================================================================
-void cuda_decode(float* predict, int num_bboxes, float confidence_threshold, float* parray, int max_objects,
-                 cudaStream_t stream);
-
-void cuda_nms(float* parray, float nms_threshold, int max_objects, cudaStream_t stream);
-
-void cuda_decode_obb(float* predict, int num_bboxes, float confidence_threshold, float* parray, int max_objects,
-                     cudaStream_t stream);
-
-void cuda_nms_obb(float* parray, float nms_threshold, int max_objects, cudaStream_t stream);
-
 // =============================================================================
 // CUDA-related functions for Segmentation GPU Postprocessing
 // =============================================================================
@@ -52,16 +12,14 @@ void cuda_nms_obb(float* parray, float nms_threshold, int max_objects, cudaStrea
 void cuda_decode_seg(float* predict, int num_bboxes, float confidence_threshold, float* parray, 
                      int max_objects, cudaStream_t stream);
 
+// CUDA NMS
+void cuda_nms(float* parray, float nms_threshold, int max_objects, cudaStream_t stream);
+
 // After NMS, compact and gather mask coefficients for kept detections
-// compacted_masks_out: output packed mask coefficients (num_kept x 32)
-// mapping_device: device array with size max_objects; mapping_device[i] == compacted index for nms_output slot i, or -1 if not kept.
 void cuda_compact_and_gather_masks(float* nms_output, int* final_count_device, float* compacted_masks_out, 
                                    int* mapping_device, int max_objects, cudaStream_t stream);
 
 // Process masks: combine prototypes with mask coefficients using bilinear interpolation
-// proto: prototype masks from model output (32 x proto_h x proto_w)
-// masks_in: compacted mask coefficients (num_dets x 32)
-// masks_out: output masks (num_dets x output_h x output_w)
 void cuda_process_mask(const float* proto, const float* masks_in, float* masks_out, int num_dets, 
                        int proto_h, int proto_w, int output_h, int output_w, cudaStream_t stream);
 
@@ -77,15 +35,15 @@ void cuda_draw_results(float* image_buffer, const float* final_masks, const floa
                        const int* mask_mapping, int num_dets, int mask_mode, float mask_thresh, 
                        int w, int h, int max_objects, cudaStream_t stream);
 
-// =============================================================================
-// Drawing functions
-// =============================================================================
-void draw_bbox(std::vector<cv::Mat>& img_batch, std::vector<std::vector<Detection>>& res_batch);
+// Temporal EMA blending to reduce flickering in video mode
+void cuda_temporal_blend(float* current, float* previous, float alpha, int total_elements, cudaStream_t stream);
 
-void draw_bbox_obb(std::vector<cv::Mat>& img_batch, std::vector<std::vector<Detection>>& res_batch);
+// =============================================================================
+// CPU Drawing functions (legacy, for image mode)
+// =============================================================================
+cv::Rect get_rect(cv::Mat& img, float bbox[4]);
 
-void draw_bbox_keypoints_line(std::vector<cv::Mat>& img_batch, std::vector<std::vector<Detection>>& res_batch);
+void nms(std::vector<Detection>& res, float* output, float conf_thresh, float nms_thresh = 0.5);
 
 void draw_mask_bbox(cv::Mat& img, std::vector<Detection>& dets, std::vector<cv::Mat>& masks,
                     std::unordered_map<int, std::string>& labels_map);
-

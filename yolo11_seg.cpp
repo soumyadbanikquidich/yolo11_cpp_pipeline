@@ -74,10 +74,12 @@ void infer_gpu(IExecutionContext& context, cudaStream_t& stream, void** buffers,
                float* decode_ptr_host, float* decode_ptr_device, int model_bboxes,
                int& out_num_dets, float** out_masks_device, int** out_mapping_device) {
     
-    // TensorRT 10 API
+    // TensorRT 10 API (enqueueV3)
+    // We need to set tensor addresses for inputs and outputs explicitly.
     context.setTensorAddress(kInputTensorName, buffers[0]);
     context.setTensorAddress(kOutputTensorName, buffers[1]);
     context.setTensorAddress(kProtoTensorName, buffers[2]);
+
     context.enqueueV3(stream);
     
     // Initialize decode buffer
@@ -94,8 +96,6 @@ void infer_gpu(IExecutionContext& context, cudaStream_t& stream, void** buffers,
                                   g_mapping_device, kMaxNumOutputBbox, stream);
     
     // Sync count (needed for next steps logic on host if we wanted to skip, but we do all on gpu)
-    // Actually we need count to launch kernels efficiently?
-    // The previous implementation synced here.
     CUDA_CHECK(cudaStreamSynchronize(stream));
     int num_dets = 0;
     CUDA_CHECK(cudaMemcpy(&num_dets, g_final_count_device, sizeof(int), cudaMemcpyDeviceToHost));
@@ -179,7 +179,15 @@ void run_video(IExecutionContext* context, cudaStream_t stream, void** device_bu
     unsigned char* rgba_device = nullptr;
     CUDA_CHECK(cudaMalloc(&rgba_device, kInputW * kInputH * 4));
 
-    std::cout << "Starting video inference loop..." << std::endl;
+    // Allocate persistent buffer for temporal EMA blending (anti-flicker)
+    int total_image_elements = 3 * kInputW * kInputH; // planar RGB
+    float* prev_frame_device = nullptr;
+    CUDA_CHECK(cudaMalloc(&prev_frame_device, total_image_elements * sizeof(float)));
+    CUDA_CHECK(cudaMemset(prev_frame_device, 0, total_image_elements * sizeof(float)));
+    bool first_frame = true;
+    const float ema_alpha = 0.7f; // Higher = less smoothing, lower = more smoothing
+
+    std::cout << "Starting video inference loop (EMA alpha=" << ema_alpha << ")..." << std::endl;
     
     cv::Mat frame;
     int frame_count = 0;
@@ -212,7 +220,16 @@ void run_video(IExecutionContext* context, cudaStream_t stream, void** device_bu
         // Draw Results on GPU (directly modification of device_buffers[0])
         cuda_draw_results((float*)device_buffers[0], masks_device, decode_ptr_device, 
                          mapping_device, num_dets, 1, 0.40f, kInputW, kInputH, kMaxNumOutputBbox, stream);
-        // std::cout << "Draw done" << std::endl;
+
+        // Temporal EMA blending (anti-flicker)
+        if (first_frame) {
+            // Initialize previous frame buffer with first frame's result
+            CUDA_CHECK(cudaMemcpyAsync(prev_frame_device, (float*)device_buffers[0],
+                                       total_image_elements * sizeof(float), cudaMemcpyDeviceToDevice, stream));
+            first_frame = false;
+        } else {
+            cuda_temporal_blend((float*)device_buffers[0], prev_frame_device, ema_alpha, total_image_elements, stream);
+        }
 
         // Convert Float Planar (buffers[0]) to RGBA8 Interleaved (rgba_device)
         convertPlanarFloatToRGBAAsync((float*)device_buffers[0], rgba_device, kInputW, kInputH, stream);
@@ -254,6 +271,7 @@ void run_video(IExecutionContext* context, cudaStream_t stream, void** device_bu
     }
 
     CUDA_CHECK(cudaFree(rgba_device));
+    CUDA_CHECK(cudaFree(prev_frame_device));
     glfwDestroyWindow(window);
     glfwTerminate();
 }
@@ -394,30 +412,21 @@ int main(int argc, char** argv) {
     IExecutionContext* context = engine->createExecutionContext();
     delete[] trtModelStream;
 
+    // Use getTensorShape in TensorRT 10
     nvinfer1::Dims out_dims = engine->getTensorShape(kOutputTensorName);
+    
+    // Validate we can find tensors (optional but good for debug)
+    // In TRT 10 we don't use getBindingIndex. We use names directly.
+    
     int output_size = 1;
     for (int j=0; j<out_dims.nbDims; j++) output_size *= out_dims.d[j];
-    // Calculate model bboxes (grid size)
-    int model_bboxes = output_size / (sizeof(Detection)/sizeof(float)); 
-    // Wait, kOutputSize is constant in config. It includes bbox element size.
-    // The "model_bboxes" passed to decode kernel is typically 8400.
-    // Let's assume standard YOLO11/YOLOv8 grid structure.
-    model_bboxes = 8400; // Safe default for x/l/m/s/n at 640x640. 
-    // BUT we are at 1312x768. 
-    // Stride 8: 164x96 = 15744
-    // Stride 16: 82x48 = 3936
-    // Stride 32: 41x24 = 984
-    // Total = 20664 anchors.
-    // The engine tensor volume will reflect this.
-    // Dims: 1 x (4+1+1+32) x 20664 ? Or 1 x 39 x 8400?
-    // YOLOv8/11 export flattened output: 1 x 39 x N.
-    // We can query the dimension.
-    auto dims = engine->getTensorShape(kOutputTensorName);
-    // dims is usually [batch, channels, anchors] ? 
-    // Actually YOLOv8 output is [batch, 4+cls+masks, anchors]
-    // So dims.d[2] is anchors.
-    if (dims.nbDims == 3) {
-        model_bboxes = dims.d[2];
+    
+    // Calculate model bboxes (grid size) (8400 usually)
+    int model_bboxes = 8400; 
+    
+    // So d[2] is 8400.
+    if (out_dims.nbDims == 3) {
+        model_bboxes = out_dims.d[2];
     }
     std::cout << "Model Anchors: " << model_bboxes << std::endl;
 
